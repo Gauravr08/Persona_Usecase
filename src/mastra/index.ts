@@ -1,17 +1,15 @@
 import { Mastra } from '@mastra/core/mastra';
 import { PinoLogger } from '@mastra/loggers';
 import { libSQLStore } from './memoryStore';
-import { weatherAgent } from './agents/weather-agent';
-import { webSearchAgent } from './agents/web-search-agent';
+import { personaAgent } from './agents/persona-agent';
 
 export const mastra = new Mastra({
   agents: {
-    weatherAgent,
-    webSearchAgent, // Web search agent with comprehensive tools and memory
+    personaAgent, // Persona agent with 3-tier memory architecture (L1: Working Memory, L2: Graph DB, L3: Vector DB)
   },
   storage: libSQLStore,
   logger: new PinoLogger({
-    name: 'WebSearchAgent',
+    name: 'MastraAgents',
     level: 'info',
   }),
   observability: {
