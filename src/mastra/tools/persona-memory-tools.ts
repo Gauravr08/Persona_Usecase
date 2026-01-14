@@ -11,13 +11,14 @@ export const retrievePersonaContextTool = createTool({
   description: `
     Orchestrates retrieval across 3-tier memory system:
     - L1 (Mastra Working Memory): Fast hot cache for recent/frequent facts
-    - L2 (Graph DB): Structured relationships and entity connections
-    - L3 (Vector DB): Semantic search over conversation history
+    - L2 (Neo4j Graph DB): Persona patterns, communication style, common phrases
+    - L3 (MongoDB Vector DB): Semantic search over conversation history
     
-    Use this tool when you need to retrieve persona information. It automatically:
+    Use this tool when you need to retrieve persona information for impersonation.
+    It automatically:
     1. Checks L1 cache first (fastest, ~5ms)
-    2. Falls back to L2 Graph DB if L1 misses (structured queries, ~50ms)
-    3. Falls back to L3 Vector DB if L2 misses (semantic search, ~100ms)
+    2. Falls back to L2 Neo4j for persona patterns (structured data, ~50ms)
+    3. Falls back to L3 MongoDB for semantic search (embeddings, ~100ms)
     4. Updates L1 cache on cache misses for future queries
     
     Always prefer this tool over direct L2/L3 queries unless you need specific functionality.
@@ -25,6 +26,7 @@ export const retrievePersonaContextTool = createTool({
   inputSchema: z.object({
     query: z.string().describe('The query or question about the persona'),
     userId: z.string().describe('The user/resource ID to query persona for'),
+    personaName: z.string().optional().describe('Name of the persona to impersonate (if uploaded)'),
     threadId: z.string().optional().describe('Optional thread ID for thread-scoped queries'),
     useCache: z.boolean().optional().default(true).describe('Whether to use L1 cache (default: true)'),
   }),
@@ -36,7 +38,7 @@ export const retrievePersonaContextTool = createTool({
     cacheHit: z.boolean().describe('Whether L1 cache was hit'),
   }),
   execute: async ({ context }) => {
-    const { query, userId, threadId, useCache } = context;
+    const { query, userId, personaName, threadId, useCache } = context;
     
     // Orchestrator is already initialized in persona-agent.ts with memory and agent
     // No need to get agent from mastra - orchestrator is ready to use
@@ -44,6 +46,7 @@ export const retrievePersonaContextTool = createTool({
     const result = await personaOrchestrator.retrieveContext({
       userQuery: query,
       userId,
+      personaName,
       threadId,
       useCache,
     });
@@ -119,14 +122,14 @@ export const queryGraphDBTool = createTool({
 export const queryVectorDBTool = createTool({
   id: 'queryVectorDB',
   description: `
-    Query the Vector Database (L3) for semantic similarity search over conversation history.
+    Query the MongoDB Vector Database (L3) for semantic similarity search over conversation history.
     Best for:
     - Semantic search: "Find conversations about heartbreak"
     - Similarity queries: "What did we talk about that's similar to X?"
     - Exploratory queries: "What topics haven't we discussed recently?"
     - Cold start: New persona with no Graph DB structure yet
     
-    Use this when you need to find semantically similar past conversations or messages.
+    Use this when you need to find semantically similar past conversations or messages using MongoDB Vector Search.
   `,
   inputSchema: z.object({
     query: z.string().describe('Semantic search query'),
