@@ -24,24 +24,45 @@ export class ChatParserService {
    * Parse WhatsApp chat export format
    * Format: "12/31/23, 10:30 AM - John: Hello there"
    * Or: "[31.12.23 10:30] John: Hello there"
+   * Or: "1/15/26, 10:30 - John: Hello there"
+   * Or: "15/01/2026, 10:30 - John: Hello there"
    */
   parseWhatsAppChat(content: string, userName: string): ChatParseResult {
     const lines = content.split('\n');
     const messages: ParsedMessage[] = [];
     
-    // Regex patterns for WhatsApp formats
-    const pattern1 = /^(\d{1,2}\/\d{1,2}\/\d{2,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?)\s*-\s*([^:]+):\s*(.+)$/i;
+    // Enhanced regex patterns for WhatsApp formats
+    // Pattern 1: US format with AM/PM - "12/31/23, 10:30 AM - John: Hello"
+    const pattern1 = /^(\d{1,2}\/\d{1,2}\/\d{2,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?)\s*[-–]\s*([^:]+):\s*(.+)$/i;
+    
+    // Pattern 2: European format with brackets - "[31.12.23 10:30] John: Hello"
     const pattern2 = /^\[(\d{1,2}\.\d{1,2}\.\d{2,4})\s+(\d{1,2}:\d{2}(?::\d{2})?)\]\s*([^:]+):\s*(.+)$/i;
+    
+    // Pattern 3: WhatsApp without AM/PM - "12/31/23, 15:30 - John: Hello"
+    const pattern3 = /^(\d{1,2}\/\d{1,2}\/\d{2,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?)\s*[-–]\s*([^:]+):\s*(.+)$/i;
+    
+    // Pattern 4: DD/MM/YYYY format - "15/01/2026, 10:30 - John: Hello"
+    const pattern4 = /^(\d{1,2}\/\d{1,2}\/\d{4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?)\s*[-–]\s*([^:]+):\s*(.+)$/i;
+    
+    // Pattern 5: Brackets with comma inside - "[17/07/25, 1:32:52 PM] John: Hello"
+    const pattern5 = /^\[(\d{1,2}\/\d{1,2}\/\d{2,4}),\s+(\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?)\]\s*([^:]+):\s*(.+)$/i;
     
     let currentMessage: ParsedMessage | null = null;
     const senders = new Set<string>();
+    let matchedLines = 0;
     
     for (const line of lines) {
       if (!line.trim()) continue;
       
-      let match = line.match(pattern1) || line.match(pattern2);
+      // Skip system messages (starting with special chars)
+      if (line.trim().startsWith('‎')) continue;
+      
+      // Try all patterns
+      let match = line.match(pattern1) || line.match(pattern2) || line.match(pattern3) || line.match(pattern4) || line.match(pattern5);
       
       if (match) {
+        matchedLines++;
+        
         // Save previous message if exists
         if (currentMessage) {
           messages.push(currentMessage);
@@ -52,11 +73,24 @@ export class ChatParserService {
         const trimmedSender = sender.trim();
         senders.add(trimmedSender);
         
+        // Filter out system messages
+        if (messageText.includes('image omitted') || 
+            messageText.includes('video omitted') ||
+            messageText.includes('audio omitted') ||
+            messageText.includes('sticker omitted') ||
+            messageText.includes('GIF omitted') ||
+            messageText.includes('end-to-end encrypted') ||
+            messageText.includes('deleted this message') ||
+            messageText.includes('This message was deleted')) {
+          currentMessage = null;
+          continue;
+        }
+        
         currentMessage = {
           timestamp,
           sender: trimmedSender,
           message: messageText.trim(),
-          isFromUser: trimmedSender.toLowerCase() === userName.toLowerCase(),
+          isFromUser: this.isUserMessage(trimmedSender, userName),
         };
       } else if (currentMessage) {
         // Multi-line message continuation
@@ -69,9 +103,17 @@ export class ChatParserService {
       messages.push(currentMessage);
     }
     
+    // Debug logging
+    console.log(`📝 Chat parsing stats:
+      - Total lines: ${lines.length}
+      - Matched messages: ${matchedLines}
+      - Final messages: ${messages.length}
+      - Unique senders: ${Array.from(senders).join(', ')}
+    `);
+    
     // Determine persona name (the other person, not the user)
     const sendersArray = Array.from(senders);
-    const personaName = sendersArray.find(s => s.toLowerCase() !== userName.toLowerCase()) || sendersArray[0];
+    const personaName = sendersArray.find(s => !this.isUserMessage(s, userName)) || sendersArray[0];
     
     return {
       messages,
@@ -105,6 +147,25 @@ export class ChatParserService {
   }
 
   /**
+   * Check if sender matches the user name (flexible matching)
+   */
+  private isUserMessage(sender: string, userName: string): boolean {
+    const senderLower = sender.toLowerCase();
+    const userLower = userName.toLowerCase();
+    
+    // Exact match
+    if (senderLower === userLower) return true;
+    
+    // Username is contained in sender (e.g., "Gaurav" in "Gaurav Ratnaparkhi✌🏻")
+    if (senderLower.includes(userLower)) return true;
+    
+    // Sender starts with username
+    if (senderLower.startsWith(userLower)) return true;
+    
+    return false;
+  }
+
+  /**
    * Parse timestamp from various formats
    */
   private parseTimestamp(dateStr: string, timeStr: string): Date {
@@ -113,10 +174,21 @@ export class ChatParserService {
       let parsedDate: Date;
       
       if (dateStr.includes('/')) {
-        // Format: 12/31/23 or 12/31/2023
-        const [month, day, year] = dateStr.split('/').map(Number);
-        const fullYear = year < 100 ? 2000 + year : year;
-        parsedDate = new Date(fullYear, month - 1, day);
+        const parts = dateStr.split('/').map(Number);
+        
+        // Detect format: DD/MM/YY or MM/DD/YY
+        // If first number > 12, it's DD/MM format
+        if (parts[0] > 12) {
+          // Format: DD/MM/YY (e.g., 17/07/25)
+          const [day, month, year] = parts;
+          const fullYear = year < 100 ? 2000 + year : year;
+          parsedDate = new Date(fullYear, month - 1, day);
+        } else {
+          // Format: MM/DD/YY or MM/DD/YYYY
+          const [month, day, year] = parts;
+          const fullYear = year < 100 ? 2000 + year : year;
+          parsedDate = new Date(fullYear, month - 1, day);
+        }
       } else if (dateStr.includes('.')) {
         // Format: 31.12.23 or 31.12.2023
         const [day, month, year] = dateStr.split('.').map(Number);

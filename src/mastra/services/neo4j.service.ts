@@ -28,16 +28,33 @@ export class Neo4jService {
    */
   private connect() {
     try {
+      // Detect if using Neo4j Aura (cloud) or local
+      const isAura = this.uri.includes('neo4j.io') || this.uri.includes('neo4j+s://');
+      
+      const config: any = {
+        maxConnectionLifetime: 3 * 60 * 60 * 1000, // 3 hours
+        maxConnectionPoolSize: 50,
+        connectionAcquisitionTimeout: 2 * 60 * 1000, // 2 minutes
+      };
+
+      // Only add encryption config if NOT using neo4j+s:// in URI
+      // (neo4j+s:// already specifies encryption in the URI)
+      if (!this.uri.includes('neo4j+s://')) {
+        if (isAura) {
+          config.encrypted = 'ENCRYPTION_ON';
+          config.trust = 'TRUST_SYSTEM_CA_SIGNED_CERTIFICATES';
+        } else {
+          config.encrypted = false;
+        }
+      }
+
       this.driver = neo4j.driver(
         this.uri,
         neo4j.auth.basic(this.user, this.password),
-        {
-          maxConnectionLifetime: 3 * 60 * 60 * 1000, // 3 hours
-          maxConnectionPoolSize: 50,
-          connectionAcquisitionTimeout: 2 * 60 * 1000, // 2 minutes
-        }
+        config
       );
-      console.log('✅ Neo4j Graph DB (L2) initialized');
+      
+      console.log(`✅ Neo4j Graph DB (L2) initialized - ${isAura ? 'Aura Cloud' : 'Local'}`);
     } catch (error) {
       console.error('❌ Failed to connect to Neo4j:', error);
       this.driver = null;

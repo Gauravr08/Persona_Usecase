@@ -371,4 +371,102 @@ export class ChatUploadController {
       };
     }
   }
+
+  /**
+   * Debug: Test chat parsing without storing
+   * POST /api/chat/debug-parse
+   */
+  @Post('debug-parse')
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiTags('Chat Upload')
+  @ApiOperation({
+    summary: 'Debug: Test chat file parsing',
+    description: 'Test parsing a chat file without storing to database. Useful for debugging format issues.',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file', 'userName'],
+      properties: {
+        file: {
+          type: 'string',
+          format: 'binary',
+          description: 'WhatsApp or Telegram chat file',
+        },
+        userName: {
+          type: 'string',
+          description: 'Your name as it appears in the chat',
+          example: 'John',
+        },
+        format: {
+          type: 'string',
+          enum: ['whatsapp', 'telegram'],
+          description: 'Chat format (auto-detected if not provided)',
+        },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Chat parsing debug information',
+  })
+  async debugParse(
+    @UploadedFile() file: Express.Multer.File,
+    @Body('userName') userName: string,
+    @Body('format') format?: 'whatsapp' | 'telegram',
+  ) {
+    if (!file) {
+      throw new BadRequestException('No file uploaded');
+    }
+
+    if (!userName) {
+      throw new BadRequestException('userName is required');
+    }
+
+    try {
+      const content = file.buffer.toString('utf-8');
+      
+      // Show first 500 characters for debugging
+      const preview = content.substring(0, 500);
+      
+      // Parse the chat
+      const parseResult = this.chatParser.parseChat(content, userName, format);
+      
+      return {
+        success: true,
+        message: 'Chat parsing test completed',
+        data: {
+          fileInfo: {
+            filename: file.originalname,
+            size: file.size,
+            lines: content.split('\n').length,
+            preview: preview,
+          },
+          parseResult: {
+            personaName: parseResult.personaName,
+            userName: parseResult.userName,
+            totalMessages: parseResult.totalMessages,
+            personaMessages: parseResult.personaMessages.length,
+            userMessages: parseResult.userMessages.length,
+            sampleMessages: parseResult.messages.slice(0, 5).map(m => ({
+              timestamp: m.timestamp,
+              sender: m.sender,
+              message: m.message.substring(0, 100),
+              isFromUser: m.isFromUser,
+            })),
+          },
+        },
+      };
+    } catch (error) {
+      console.error('Debug parse error:', error);
+      return {
+        success: false,
+        message: 'Failed to parse chat',
+        error: error instanceof Error ? error.message : 'Unknown error',
+        stack: error instanceof Error ? error.stack : undefined,
+      };
+    }
+  }
 }
